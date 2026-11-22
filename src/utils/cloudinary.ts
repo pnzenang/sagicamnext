@@ -1,4 +1,4 @@
-import { v2 as cloudinary, type UploadApiOptions, type UploadApiResponse } from 'cloudinary'
+import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary'
 
 type CloudinaryResourceType = 'image' | 'raw' | 'video' | 'auto'
 
@@ -38,90 +38,153 @@ const getCloudinary = () => {
   return cloudinary
 }
 
-const uploadBuffer = (buffer: Buffer, options: UploadApiOptions) =>
-  new Promise<UploadApiResponse>((resolve, reject) => {
-    const uploadStream = getCloudinary().uploader.upload_stream(options, (error, result) => {
-      if (error || !result) {
-        reject(new Error(error?.message ?? 'Cloudinary upload failed.'))
+export type CloudinaryDirectUpload = {
+  fields: Record<string, string>
+  uploadUrl: string
+}
 
-        return
-      }
+export type VerifiedCloudinaryUpload = {
+  bytes: number
+  deliveryType: string
+  format: string | null
+  publicId: string
+  resourceType: string
+  secureUrl: string | null
+  version: number | null
+}
 
-      resolve(result)
-    })
+type DirectUploadTarget = {
+  fileName: string
+  folder: string
+  publicId: string
+}
 
-    uploadStream.end(buffer)
-  })
+const verifiableResourceTypes = new Set(['image', 'raw', 'video'])
 
-export const uploadDeathDocumentationToCloudinary = async ({
-  buffer,
+// Both document kinds are stored privately ("authenticated") at a fixed path, replacing any earlier upload.
+const getDirectUploadParams = ({ fileName, folder, publicId }: DirectUploadTarget) => ({
+  access_mode: 'authenticated',
+  filename_override: fileName,
+  folder,
+  invalidate: 'true',
+  overwrite: 'true',
+  public_id: publicId,
+  type: 'authenticated',
+  unique_filename: 'false',
+  use_filename: 'false'
+})
+
+const createDirectUpload = (target: DirectUploadTarget): CloudinaryDirectUpload => {
+  const client = getCloudinary()
+  const apiSecret = getRequiredCloudinaryEnv('CLOUDINARY_API_SECRET')
+  const params = { ...getDirectUploadParams(target), timestamp: String(Math.floor(Date.now() / 1000)) }
+
+  return {
+    fields: {
+      ...params,
+      api_key: getRequiredCloudinaryEnv('CLOUDINARY_API_KEY'),
+      signature: client.utils.api_sign_request(params, apiSecret)
+    },
+    uploadUrl: `https://api.cloudinary.com/v1_1/${getRequiredCloudinaryEnv('CLOUDINARY_CLOUD_NAME')}/auto/upload`
+  }
+}
+
+// Confirms with Cloudinary that the browser really uploaded to the expected private path.
+const verifyDirectUpload = async ({
+  expectedPublicId,
+  publicId,
+  resourceType,
+  version
+}: {
+  expectedPublicId: string
+  publicId: string
+  resourceType: string
+  version: number
+}): Promise<VerifiedCloudinaryUpload> => {
+  if (publicId !== expectedPublicId || !verifiableResourceTypes.has(resourceType)) {
+    throw new Error('The uploaded file does not match this document. Please upload it again.')
+  }
+
+  const resource = (await getCloudinary()
+    .api.resource(publicId, { resource_type: resourceType, type: 'authenticated' })
+    .catch(() => null)) as UploadApiResponse | null
+
+  if (!resource || Number(resource.version) !== Number(version)) {
+    throw new Error('The upload could not be confirmed. Please upload the file again.')
+  }
+
+  return {
+    bytes: Number(resource.bytes ?? 0),
+    deliveryType: resource.type || 'authenticated',
+    format: resource.format || null,
+    publicId: resource.public_id,
+    resourceType: resource.resource_type,
+    secureUrl: resource.secure_url || null,
+    version: resource.version || null
+  }
+}
+
+const getDeathDocumentationTarget = ({
   deceasedMemberId,
   documentType,
   fileName,
   sponsorCode
 }: {
-  buffer: Buffer
   deceasedMemberId: string
   documentType: string
   fileName: string
   sponsorCode: string
-}) => {
-  const result = await uploadBuffer(buffer, {
-    access_mode: 'authenticated',
-    filename_override: fileName,
-    folder: `sagicam/death-documentations/${sponsorCode}/${deceasedMemberId}`,
-    invalidate: true,
-    overwrite: true,
-    public_id: documentType,
-    resource_type: 'auto',
-    type: 'authenticated',
-    unique_filename: false,
-    use_filename: false
-  })
+}): DirectUploadTarget => ({
+  fileName,
+  folder: `sagicam/death-documentations/${sponsorCode}/${deceasedMemberId}`,
+  publicId: documentType
+})
 
-  return {
-    deliveryType: result.type || 'authenticated',
-    format: result.format || null,
-    publicId: result.public_id,
-    resourceType: result.resource_type,
-    secureUrl: result.secure_url || null,
-    version: result.version || null
-  }
-}
-
-export const uploadNameChangeDocumentationToCloudinary = async ({
-  buffer,
+const getNameChangeDocumentationTarget = ({
   fileName,
   requestId,
   sponsorCode
 }: {
-  buffer: Buffer
   fileName: string
   requestId: string
   sponsorCode: string
-}) => {
-  const result = await uploadBuffer(buffer, {
-    access_mode: 'authenticated',
-    filename_override: fileName,
-    folder: `sagicam/name-change-documentations/${sponsorCode}/${requestId}`,
-    invalidate: true,
-    overwrite: true,
-    public_id: 'official_name_change_document',
-    resource_type: 'auto',
-    type: 'authenticated',
-    unique_filename: false,
-    use_filename: false
+}): DirectUploadTarget => ({
+  fileName,
+  folder: `sagicam/name-change-documentations/${sponsorCode}/${requestId}`,
+  publicId: 'official_name_change_document'
+})
+
+const getTargetPublicId = (target: DirectUploadTarget) => `${target.folder}/${target.publicId}`
+
+export const createDeathDocumentationDirectUpload = (input: Parameters<typeof getDeathDocumentationTarget>[0]) =>
+  createDirectUpload(getDeathDocumentationTarget(input))
+
+export const verifyDeathDocumentationDirectUpload = (
+  input: Parameters<typeof getDeathDocumentationTarget>[0] & { publicId: string; resourceType: string; version: number }
+) =>
+  verifyDirectUpload({
+    expectedPublicId: getTargetPublicId(getDeathDocumentationTarget(input)),
+    publicId: input.publicId,
+    resourceType: input.resourceType,
+    version: input.version
   })
 
-  return {
-    deliveryType: result.type || 'authenticated',
-    format: result.format || null,
-    publicId: result.public_id,
-    resourceType: result.resource_type,
-    secureUrl: result.secure_url || null,
-    version: result.version || null
+export const createNameChangeDocumentationDirectUpload = (input: Parameters<typeof getNameChangeDocumentationTarget>[0]) =>
+  createDirectUpload(getNameChangeDocumentationTarget(input))
+
+export const verifyNameChangeDocumentationDirectUpload = (
+  input: Parameters<typeof getNameChangeDocumentationTarget>[0] & {
+    publicId: string
+    resourceType: string
+    version: number
   }
-}
+) =>
+  verifyDirectUpload({
+    expectedPublicId: getTargetPublicId(getNameChangeDocumentationTarget(input)),
+    publicId: input.publicId,
+    resourceType: input.resourceType,
+    version: input.version
+  })
 
 export const deleteDeathDocumentationFromCloudinary = async (document?: CloudinaryStoredDocument | null) => {
   if (!document?.publicId) return

@@ -97,6 +97,7 @@ import RestoreDeceasedMemberButton from '@/components/global/RestoreDeceasedMemb
 
 type DeceasedMemberTableRow = DeceasedMemberType & {
   deathDocumentsApproved?: boolean
+  deathDocumentsRejected?: boolean
 }
 
 declare module '@tanstack/react-table' {
@@ -112,8 +113,14 @@ const approvedDeathDocumentsBackgroundClassName =
 const completedContributionBackgroundClassName =
   'border-blue-400 bg-blue-300 hover:bg-blue-300/90 dark:border-blue-300 dark:bg-blue-300/60 dark:hover:bg-blue-300/70'
 
+const rejectedDeathDocumentsBackgroundClassName =
+  'border-red-400 bg-red-200 hover:bg-red-200/90 dark:border-red-300 dark:bg-red-300/50 dark:hover:bg-red-300/60'
+
+// Priority: contribution completed is always blue, then any rejected document (red), then all documents approved (green).
 const getDeceasedRowBackgroundClassName = (deceasedMember: DeceasedMemberTableRow) => {
   if (deceasedMember.contributionStatus === contributionStatus.completed) return completedContributionBackgroundClassName
+
+  if (deceasedMember.deathDocumentsRejected) return rejectedDeathDocumentsBackgroundClassName
 
   return deceasedMember.deathDocumentsApproved ? approvedDeathDocumentsBackgroundClassName : undefined
 }

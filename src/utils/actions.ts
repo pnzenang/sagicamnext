@@ -64,8 +64,11 @@ import { getContributionDeathAmount } from './contribution-death-amount'
 import {
   deleteDeathDocumentationFromCloudinary,
   isSameCloudinaryDocument,
-  uploadDeathDocumentationToCloudinary,
-  uploadNameChangeDocumentationToCloudinary
+  createDeathDocumentationDirectUpload,
+  createNameChangeDocumentationDirectUpload,
+  verifyDeathDocumentationDirectUpload,
+  verifyNameChangeDocumentationDirectUpload,
+  type CloudinaryDirectUpload
 } from './cloudinary'
 import { Prisma } from '@/generated/prisma/client'
 
@@ -898,11 +901,11 @@ const getFileExtension = (fileName: string) => {
   return extensionStart >= 0 ? fileName.slice(extensionStart).toLowerCase() : ''
 }
 
-const isAllowedDeceasedMemberDocumentFile = (file: File) =>
+const isAllowedDeceasedMemberDocumentFile = (file: { name: string; type: string }) =>
   allowedDeceasedMemberDocumentMimeTypes.has(file.type) ||
   allowedDeceasedMemberDocumentExtensions.has(getFileExtension(file.name))
 
-const getSafeDocumentFileName = (file: File, documentType: DeceasedMemberDocumentType) => {
+const getSafeDocumentFileName = (file: { name: string }, documentType: DeceasedMemberDocumentType) => {
   const fileName = file.name.trim()
 
   if (!fileName) return deceasedMemberDocumentLabels[documentType]
@@ -910,7 +913,7 @@ const getSafeDocumentFileName = (file: File, documentType: DeceasedMemberDocumen
   return fileName.slice(0, 180)
 }
 
-const getSafeUploadedFileName = (file: File, fallbackFileName: string) => {
+const getSafeUploadedFileName = (file: { name: string }, fallbackFileName: string) => {
   const fileName = file.name.trim()
 
   if (!fileName) return fallbackFileName
@@ -4289,106 +4292,151 @@ export const submitNameChangeRequestAction = async (
   }
 }
 
-export const uploadNameChangeDocumentationAction = async (
-  prevState: any,
-  formData: FormData
+type DirectDocumentFile = {
+  fileName: string
+  fileSize: number
+  mimeType: string
+}
+
+type DirectDocumentUploaded = DirectDocumentFile & {
+  publicId: string
+  resourceType: string
+  version: number
+}
+
+type DirectUploadTicket = {
+  message: string
+  upload?: CloudinaryDirectUpload
+}
+
+const assertValidDirectDocumentFile = (file: DirectDocumentFile) => {
+  if (!file.fileName || !Number.isFinite(file.fileSize) || file.fileSize <= 0) {
+    throw new Error('Please choose a file to upload.')
+  }
+
+  if (file.fileSize > maxDocumentationFileSize) {
+    throw new Error(documentationFileTooLargeMessage)
+  }
+
+  if (!isAllowedDeceasedMemberDocumentFile({ name: file.fileName, type: file.mimeType })) {
+    throw new Error('Please upload a PDF, JPG, PNG, WEBP, HEIC, or HEIF file.')
+  }
+}
+
+const getNameChangeUploadContext = async (userId: string, requestId: string) => {
+  const request = await db.nameChangeRequest.findUnique({
+    select: {
+      clerkId: true,
+      cloudinaryDeliveryType: true,
+      cloudinaryFormat: true,
+      cloudinaryPublicId: true,
+      cloudinaryResourceType: true,
+      cloudinaryVersion: true,
+      currentFirstName: true,
+      currentLastAndMiddleNames: true,
+      id: true,
+      member: {
+        select: {
+          memberMatriculationNumber: true
+        }
+      },
+      requestedFirstName: true,
+      requestedLastAndMiddleNames: true,
+      secureUrl: true,
+      sponsorCode: true,
+      status: true
+    },
+    where: {
+      id: requestId
+    }
+  })
+
+  if (!request) {
+    throw new Error('Name change request not found.')
+  }
+
+  const isAdminUser = userId === process.env.ADMIN_USER_ID
+
+  if (!isAdminUser && request.clerkId !== userId) {
+    throw new Error('You can only upload documentation for name changes from your own account.')
+  }
+
+  if (request.status !== 'documentation_requested') {
+    throw new Error('Documentation has not been requested for this name change.')
+  }
+
+  return { isAdminUser, request }
+}
+
+const nameChangeDocumentFallbackName = 'Official name change document'
+
+// Step 1 of a name change document upload: checks access and the file, then lets the browser upload straight to Cloudinary.
+export const prepareNameChangeDocumentationUploadAction = async (
+  input: DirectDocumentFile & { requestId: string }
+): Promise<DirectUploadTicket> => {
+  const user = await getAuthUser()
+
+  try {
+    assertValidDirectDocumentFile(input)
+
+    const { request } = await getNameChangeUploadContext(user.id, input.requestId)
+
+    return {
+      message: '',
+      upload: createNameChangeDocumentationDirectUpload({
+        fileName: getSafeUploadedFileName({ name: input.fileName }, nameChangeDocumentFallbackName),
+        requestId: request.id,
+        sponsorCode: request.sponsorCode
+      })
+    }
+  } catch (error) {
+    return renderError(error)
+  }
+}
+
+// Step 2: confirms the Cloudinary upload and saves it on the name change request.
+export const completeNameChangeDocumentationUploadAction = async (
+  input: DirectDocumentUploaded & { requestId: string }
 ): Promise<{ message: string }> => {
   const user = await getAuthUser()
 
   try {
-    const requestId = getRequiredFormValue(formData, 'requestId')
-    const file = formData.get('documentFile')
+    assertValidDirectDocumentFile(input)
 
-    if (!(file instanceof File) || file.size <= 0) {
-      throw new Error('Please choose the requested documentation.')
-    }
-
-    if (file.size > maxDocumentationFileSize) {
-      throw new Error(documentationFileTooLargeMessage)
-    }
-
-    if (!isAllowedDeceasedMemberDocumentFile(file)) {
-      throw new Error('Please upload a PDF, JPG, PNG, WEBP, HEIC, or HEIF file.')
-    }
-
-    const request = await db.nameChangeRequest.findUnique({
-      select: {
-        clerkId: true,
-        cloudinaryDeliveryType: true,
-        cloudinaryFormat: true,
-        cloudinaryPublicId: true,
-        cloudinaryResourceType: true,
-        cloudinaryVersion: true,
-        currentFirstName: true,
-        currentLastAndMiddleNames: true,
-        id: true,
-        member: {
-          select: {
-            memberMatriculationNumber: true
-          }
-        },
-        requestedFirstName: true,
-        requestedLastAndMiddleNames: true,
-        secureUrl: true,
-        sponsorCode: true,
-        status: true
-      },
-      where: {
-        id: requestId
-      }
-    })
-
-    if (!request) {
-      throw new Error('Name change request not found.')
-    }
-
-    const isAdminUser = user.id === process.env.ADMIN_USER_ID
-
-    if (!isAdminUser && request.clerkId !== user.id) {
-      throw new Error('You can only upload documentation for name changes from your own account.')
-    }
-
-    if (request.status !== 'documentation_requested') {
-      throw new Error('Documentation has not been requested for this name change.')
-    }
-
-    const safeFileName = getSafeUploadedFileName(file, 'Official name change document')
+    const { isAdminUser, request } = await getNameChangeUploadContext(user.id, input.requestId)
+    const safeFileName = getSafeUploadedFileName({ name: input.fileName }, nameChangeDocumentFallbackName)
     const previousDocument = getStoredCloudinaryDocument(request)
 
-    const uploadedDocument = await uploadNameChangeDocumentationToCloudinary({
-      buffer: Buffer.from(await file.arrayBuffer()),
+    const uploadedDocument = await verifyNameChangeDocumentationDirectUpload({
       fileName: safeFileName,
+      publicId: input.publicId,
       requestId: request.id,
-      sponsorCode: request.sponsorCode
+      resourceType: input.resourceType,
+      sponsorCode: request.sponsorCode,
+      version: input.version
     })
 
-    try {
-      await db.nameChangeRequest.update({
-        data: {
-          cloudinaryDeliveryType: uploadedDocument.deliveryType,
-          cloudinaryFormat: uploadedDocument.format,
-          cloudinaryPublicId: uploadedDocument.publicId,
-          cloudinaryResourceType: uploadedDocument.resourceType,
-          cloudinaryVersion: uploadedDocument.version,
-          documentRequired: true,
-          fileName: safeFileName,
-          fileSize: file.size,
-          mimeType: file.type || 'application/octet-stream',
-          rejectionReason: null,
-          reviewedAt: null,
-          reviewedBy: null,
-          secureUrl: uploadedDocument.secureUrl,
-          status: 'submitted'
-        },
-        where: {
-          id: request.id
-        }
-      })
-    } catch (error) {
-      await deleteDeathDocumentationFromCloudinary(uploadedDocument)
-
-      throw error
-    }
+    await db.nameChangeRequest.update({
+      data: {
+        cloudinaryDeliveryType: uploadedDocument.deliveryType,
+        cloudinaryFormat: uploadedDocument.format,
+        cloudinaryPublicId: uploadedDocument.publicId,
+        cloudinaryResourceType: uploadedDocument.resourceType,
+        cloudinaryVersion: uploadedDocument.version,
+        documentRequired: true,
+        fileName: safeFileName,
+        fileSize: uploadedDocument.bytes || input.fileSize,
+        mimeType: input.mimeType || 'application/octet-stream',
+        rejectionReason: null,
+        reviewedAt: null,
+        reviewedBy: null,
+        secureUrl: uploadedDocument.secureUrl,
+        status: 'submitted'
+      },
+      where: {
+        id: request.id
+      }
+    })
 
     if (previousDocument && !isSameCloudinaryDocument(previousDocument, uploadedDocument)) {
       await deleteStoredCloudinaryDocument(request)
@@ -5716,7 +5764,8 @@ export const fetchDeceasedMembersAction = async () => {
 
   return deceasedMembers.map(({ documents, ...deceasedMember }) => ({
     ...deceasedMember,
-    deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents)
+    deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents),
+    deathDocumentsRejected: documents.some(document => document.status === 'rejected')
   }))
 }
 
@@ -5740,7 +5789,8 @@ export const fetchDeceasedMembersActionAdmin = async () => {
 
   return deceasedMembers.map(({ documents, ...deceasedMember }) => ({
     ...deceasedMember,
-    deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents)
+    deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents),
+    deathDocumentsRejected: documents.some(document => document.status === 'rejected')
   }))
 }
 
@@ -5806,58 +5856,94 @@ export const fetchAdminDeathDocumentationCasesAction = async () => {
   return { deceasedMembers }
 }
 
-export const uploadDeceasedMemberDocumentAction = async (
-  provState: any,
-  formData: FormData
+const getDeathDocumentUploadContext = async (userId: string, deceasedMemberId: string, documentType: string) => {
+  if (!isDeceasedMemberDocumentType(documentType)) {
+    throw new Error('Select a valid document type.')
+  }
+
+  const deceasedMember = await db.deceasedMember.findUnique({
+    select: {
+      clerkId: true,
+      firstName: true,
+      id: true,
+      lastAndMiddleNames: true,
+      memberMatriculationNumber: true,
+      sponsorCode: true
+    },
+    where: {
+      id: deceasedMemberId
+    }
+  })
+
+  if (!deceasedMember) {
+    throw new Error('Death announcement not found.')
+  }
+
+  const isAdminUser = userId === process.env.ADMIN_USER_ID
+
+  if (!isAdminUser && deceasedMember.clerkId !== userId) {
+    throw new Error('You can only upload documents for death announcements from your own account.')
+  }
+
+  return { deceasedMember, documentType, isAdminUser }
+}
+
+// Step 1 of a death document upload: checks access and the file, then lets the browser upload straight to Cloudinary.
+export const prepareDeceasedMemberDocumentUploadAction = async (
+  input: DirectDocumentFile & { deceasedMemberId: string; documentType: string }
+): Promise<DirectUploadTicket> => {
+  const user = await getAuthUser()
+
+  try {
+    assertValidDirectDocumentFile(input)
+
+    const { deceasedMember, documentType } = await getDeathDocumentUploadContext(
+      user.id,
+      input.deceasedMemberId,
+      input.documentType
+    )
+
+    return {
+      message: '',
+      upload: createDeathDocumentationDirectUpload({
+        deceasedMemberId: deceasedMember.id,
+        documentType,
+        fileName: getSafeDocumentFileName({ name: input.fileName }, documentType),
+        sponsorCode: deceasedMember.sponsorCode
+      })
+    }
+  } catch (error) {
+    return renderError(error)
+  }
+}
+
+// Step 2: confirms the Cloudinary upload and saves the document record.
+export const completeDeceasedMemberDocumentUploadAction = async (
+  input: DirectDocumentUploaded & { deceasedMemberId: string; documentType: string }
 ): Promise<{ message: string }> => {
   const user = await getAuthUser()
 
   try {
-    const deceasedMemberId = getRequiredFormValue(formData, 'deceasedMemberId')
-    const documentType = getRequiredFormValue(formData, 'documentType')
-    const file = formData.get('documentFile')
+    assertValidDirectDocumentFile(input)
 
-    if (!isDeceasedMemberDocumentType(documentType)) {
-      throw new Error('Select a valid document type.')
-    }
+    const { deceasedMember, documentType, isAdminUser } = await getDeathDocumentUploadContext(
+      user.id,
+      input.deceasedMemberId,
+      input.documentType
+    )
 
-    if (!(file instanceof File) || file.size <= 0) {
-      throw new Error(`Please choose a file for ${deceasedMemberDocumentLabels[documentType]}.`)
-    }
+    const deceasedMemberId = deceasedMember.id
+    const safeFileName = getSafeDocumentFileName({ name: input.fileName }, documentType)
 
-    if (file.size > maxDocumentationFileSize) {
-      throw new Error(documentationFileTooLargeMessage)
-    }
-
-    if (!isAllowedDeceasedMemberDocumentFile(file)) {
-      throw new Error('Please upload a PDF, JPG, PNG, WEBP, HEIC, or HEIF file.')
-    }
-
-    const deceasedMember = await db.deceasedMember.findUnique({
-      select: {
-        clerkId: true,
-        firstName: true,
-        id: true,
-        lastAndMiddleNames: true,
-        memberMatriculationNumber: true,
-        sponsorCode: true
-      },
-      where: {
-        id: deceasedMemberId
-      }
+    const uploadedDocument = await verifyDeathDocumentationDirectUpload({
+      deceasedMemberId,
+      documentType,
+      fileName: safeFileName,
+      publicId: input.publicId,
+      resourceType: input.resourceType,
+      sponsorCode: deceasedMember.sponsorCode,
+      version: input.version
     })
-
-    if (!deceasedMember) {
-      throw new Error('Death announcement not found.')
-    }
-
-    const isAdminUser = user.id === process.env.ADMIN_USER_ID
-
-    if (!isAdminUser && deceasedMember.clerkId !== user.id) {
-      throw new Error('You can only upload documents for death announcements from your own account.')
-    }
-
-    const safeFileName = getSafeDocumentFileName(file, documentType)
 
     const existingDocument = await db.deceasedMemberDocument.findUnique({
       select: {
@@ -5876,45 +5962,30 @@ export const uploadDeceasedMemberDocumentAction = async (
       }
     })
 
-    const uploadedDocument = await uploadDeathDocumentationToCloudinary({
-      buffer: Buffer.from(await file.arrayBuffer()),
-      deceasedMemberId,
-      documentType,
+    const documentFields = {
+      clerkId: deceasedMember.clerkId,
+      cloudinaryDeliveryType: uploadedDocument.deliveryType,
+      cloudinaryFormat: uploadedDocument.format,
+      cloudinaryPublicId: uploadedDocument.publicId,
+      cloudinaryResourceType: uploadedDocument.resourceType,
+      cloudinaryVersion: uploadedDocument.version,
+      fileData: null,
       fileName: safeFileName,
+      fileSize: uploadedDocument.bytes || input.fileSize,
+      mimeType: input.mimeType || 'application/octet-stream',
+      secureUrl: uploadedDocument.secureUrl,
       sponsorCode: deceasedMember.sponsorCode
-    })
+    }
 
     await db.deceasedMemberDocument.upsert({
       create: {
-        clerkId: deceasedMember.clerkId,
-        cloudinaryDeliveryType: uploadedDocument.deliveryType,
-        cloudinaryFormat: uploadedDocument.format,
-        cloudinaryPublicId: uploadedDocument.publicId,
-        cloudinaryResourceType: uploadedDocument.resourceType,
-        cloudinaryVersion: uploadedDocument.version,
+        ...documentFields,
         deceasedMemberId,
-        documentType,
-        fileData: null,
-        fileName: safeFileName,
-        fileSize: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        secureUrl: uploadedDocument.secureUrl,
-        sponsorCode: deceasedMember.sponsorCode
+        documentType
       },
       update: {
-        clerkId: deceasedMember.clerkId,
-        cloudinaryDeliveryType: uploadedDocument.deliveryType,
-        cloudinaryFormat: uploadedDocument.format,
-        cloudinaryPublicId: uploadedDocument.publicId,
-        cloudinaryResourceType: uploadedDocument.resourceType,
-        cloudinaryVersion: uploadedDocument.version,
-        fileData: null,
-        fileName: safeFileName,
-        fileSize: file.size,
-        mimeType: file.type || 'application/octet-stream',
+        ...documentFields,
         rejectionReason: null,
-        secureUrl: uploadedDocument.secureUrl,
-        sponsorCode: deceasedMember.sponsorCode,
         status: 'submitted'
       },
       where: {

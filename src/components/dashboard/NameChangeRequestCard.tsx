@@ -1,6 +1,6 @@
 import { CheckCircle2, Download, FileText, ShieldCheck, XCircle } from 'lucide-react'
 
-import DocumentFileInput from '@/components/forms/DocumentFileInput'
+import NameChangeDocumentUploadForm from '@/components/dashboard/NameChangeDocumentUploadForm'
 import FormContainer from '@/components/forms/FormContainer'
 import { SubmitButton } from '@/components/forms/Buttons'
 import { Badge } from '@/components/ui/badge'
@@ -9,12 +9,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { maxDocumentationFileSizeMb } from '@/utils/document-upload'
 import { sagicamTimeZone } from '@/utils/sagicam-time-zone'
 import {
   deleteNameChangeRequestAction,
   reviewNameChangeRequestAction,
-  uploadNameChangeDocumentationAction
 } from '@/utils/actions'
 import { nameChangeRequestStatusLabels, type NameChangeRequestStatus } from '@/utils/types'
 
@@ -35,8 +33,6 @@ export type NameChangeRequestCardData = {
   sponsorCode: string
   status: string
 }
-
-const documentAccept = '.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,application/pdf,image/*'
 
 const dateTimeFormatter = new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium',
@@ -200,21 +196,7 @@ const NameChangeRequestCard = ({
         ) : null}
       </div>
 
-      {canUploadDocumentation ? (
-        <FormContainer
-          action={uploadNameChangeDocumentationAction}
-          className='bg-background/70 grid gap-2 rounded-md border p-3'
-          refreshOnMessage
-        >
-          <input type='hidden' name='requestId' value={request.id} />
-          <div className='grid gap-1.5'>
-            <Label htmlFor={`${request.id}-document`}>Upload requested documentation</Label>
-            <p className='text-muted-foreground text-xs'>PDF or image, up to {maxDocumentationFileSizeMb} MB.</p>
-            <DocumentFileInput id={`${request.id}-document`} name='documentFile' accept={documentAccept} required />
-          </div>
-          <SubmitButton text='Upload documentation' className='h-8 w-full text-xs normal-case sm:w-fit' />
-        </FormContainer>
-      ) : null}
+      {canUploadDocumentation ? <NameChangeDocumentUploadForm requestId={request.id} /> : null}
 
       {isAdminUser ? <AdminReviewControls request={request} /> : null}
     </div>

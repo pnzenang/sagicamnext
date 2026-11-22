@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 
 import { CheckCircle2, Download, FileText, Search, ShieldCheck, Upload, XCircle } from 'lucide-react'
 
-import DocumentFileInput from '@/components/forms/DocumentFileInput'
+import DirectDocumentUploadForm from '@/components/forms/DirectDocumentUploadForm'
 import FormContainer from '@/components/forms/FormContainer'
 import { SubmitButton } from '@/components/forms/Buttons'
 import PaginationControls from '@/components/global/PaginationControls'
@@ -20,9 +20,10 @@ import { hasAllApprovedDeceasedMemberDocuments } from '@/utils/deceased-member-d
 import { maxDocumentationFileSizeMb } from '@/utils/document-upload'
 import { sagicamTimeZone } from '@/utils/sagicam-time-zone'
 import {
+  completeDeceasedMemberDocumentUploadAction,
   deleteDeceasedMemberDocumentAction,
-  reviewDeceasedMemberDocumentAction,
-  uploadDeceasedMemberDocumentAction
+  prepareDeceasedMemberDocumentUploadAction,
+  reviewDeceasedMemberDocumentAction
 } from '@/utils/actions'
 import {
   deceasedMemberDocumentLabels,
@@ -232,17 +233,20 @@ const DocumentationSlot = ({
       ) : null}
 
       {canManageUploads ? (
-        <FormContainer action={uploadDeceasedMemberDocumentAction} className='grid gap-2' refreshOnMessage>
-          <input type='hidden' name='deceasedMemberId' value={deceasedMember.id} />
-          <input type='hidden' name='documentType' value={documentType} />
-          <Label htmlFor={inputId}>{uploadedDocument ? 'Replace file' : 'Choose file'}</Label>
-          <p className='text-muted-foreground text-xs'>PDF or image, up to {maxDocumentationFileSizeMb} MB.</p>
-          <DocumentFileInput id={inputId} name='documentFile' accept={documentAccept} required />
-          <SubmitButton
-            text={uploadedDocument ? 'Replace document' : 'Upload document'}
-            className='h-9 w-full text-sm normal-case'
-          />
-        </FormContainer>
+        <DirectDocumentUploadForm
+          accept={documentAccept}
+          complete={file =>
+            completeDeceasedMemberDocumentUploadAction({ ...file, deceasedMemberId: deceasedMember.id, documentType })
+          }
+          hint={`PDF or image, up to ${maxDocumentationFileSizeMb} MB.`}
+          inputId={inputId}
+          label={uploadedDocument ? 'Replace file' : 'Choose file'}
+          prepare={file =>
+            prepareDeceasedMemberDocumentUploadAction({ ...file, deceasedMemberId: deceasedMember.id, documentType })
+          }
+          submitClassName='h-9 w-full text-sm'
+          submitText={uploadedDocument ? 'Replace document' : 'Upload document'}
+        />
       ) : null}
 
       {canReviewDocuments && uploadedDocument ? <ReviewDocumentControls uploadedDocument={uploadedDocument} /> : null}
