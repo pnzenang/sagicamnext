@@ -5765,7 +5765,8 @@ export const fetchDeceasedMembersAction = async () => {
   return deceasedMembers.map(({ documents, ...deceasedMember }) => ({
     ...deceasedMember,
     deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents),
-    deathDocumentsRejected: documents.some(document => document.status === 'rejected')
+    deathDocumentsRejected: documents.some(document => document.status === 'rejected'),
+    deathDocumentsSubmitted: documents.some(document => document.status === 'submitted')
   }))
 }
 
@@ -5790,7 +5791,8 @@ export const fetchDeceasedMembersActionAdmin = async () => {
   return deceasedMembers.map(({ documents, ...deceasedMember }) => ({
     ...deceasedMember,
     deathDocumentsApproved: hasAllApprovedDeceasedMemberDocuments(documents),
-    deathDocumentsRejected: documents.some(document => document.status === 'rejected')
+    deathDocumentsRejected: documents.some(document => document.status === 'rejected'),
+    deathDocumentsSubmitted: documents.some(document => document.status === 'submitted')
   }))
 }
 
