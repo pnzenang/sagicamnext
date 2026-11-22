@@ -115,7 +115,7 @@ const completedContributionBackgroundClassName =
   'border-blue-400 bg-blue-300 hover:bg-blue-300/90 dark:border-blue-300 dark:bg-blue-300/60 dark:hover:bg-blue-300/70'
 
 const submittedDeathDocumentsBackgroundClassName =
-  'border-yellow-400 bg-yellow-200 hover:bg-yellow-200/90 dark:border-yellow-300 dark:bg-yellow-300/50 dark:hover:bg-yellow-300/60'
+  'border-yellow-300 bg-yellow-100 hover:bg-yellow-100/90 dark:border-yellow-300/70 dark:bg-yellow-300/30 dark:hover:bg-yellow-300/40'
 
 const rejectedDeathDocumentsBackgroundClassName =
   'border-red-400 bg-red-200 hover:bg-red-200/90 dark:border-red-300 dark:bg-red-300/50 dark:hover:bg-red-300/60'
