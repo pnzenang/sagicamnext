@@ -13,6 +13,7 @@ export const sponsorPaymentLedgerEventTypes = {
   creditRestored: 'credit_restored',
   dueOffset: 'due_offset',
   manualAdjustment: 'manual_adjustment',
+  reserveTransfer: 'reserve_transfer',
   reset: 'reset',
   submitted: 'submitted',
   verified: 'verified'

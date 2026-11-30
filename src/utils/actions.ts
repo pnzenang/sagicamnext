@@ -555,6 +555,89 @@ const removeContributionCreditForRemovedMember = async ({
   })
 }
 
+// When a loved one becomes Vested, the sponsor's whole registration reserve (money paid beyond registration fees)
+// moves to their contribution account, on top of the $30 vested credit. Must run after any
+// preserveContributionReserveDeficitForSponsors call so that wrapper does not cancel the transfer.
+const transferRegistrationReserveToContribution = async ({
+  actorClerkId,
+  memberMatriculationNumbers,
+  sponsorCode
+}: {
+  actorClerkId: string
+  memberMatriculationNumbers: string[]
+  sponsorCode: string
+}) => {
+  const { balance } = await fetchSponsorRegistrationSummary(sponsorCode, { noStore: true })
+  const amount = roundCurrencyAmount(balance)
+
+  if (amount < 0.01) return 0
+
+  const lovedOnes = memberMatriculationNumbers.join(', ')
+
+  await db.$transaction([
+    db.sponsorBalanceAdjustment.upsert({
+      create: { amount: -amount, balanceType: registrationBalanceAdjustmentType, sponsorCode },
+      update: { amount: { decrement: amount } },
+      where: { sponsorCode_balanceType: { balanceType: registrationBalanceAdjustmentType, sponsorCode } }
+    }),
+    db.sponsorBalanceAdjustment.upsert({
+      create: { amount, balanceType: contributionBalanceAdjustmentType, sponsorCode },
+      update: { amount: { increment: amount } },
+      where: { sponsorCode_balanceType: { balanceType: contributionBalanceAdjustmentType, sponsorCode } }
+    }),
+    db.sponsorPaymentLedgerEntry.create({
+      data: {
+        amount: -amount,
+        createdBy: actorClerkId,
+        eventType: sponsorPaymentLedgerEventTypes.reserveTransfer,
+        note: `Moved registration reserve of ${currencyFormatter.format(amount)} to the contribution account because ${lovedOnes} became vested.`,
+        paymentType: sponsorPaymentTypes.registration,
+        sponsorCode
+      }
+    }),
+    db.sponsorPaymentLedgerEntry.create({
+      data: {
+        amount,
+        createdBy: actorClerkId,
+        eventType: sponsorPaymentLedgerEventTypes.reserveTransfer,
+        note: `Received registration reserve of ${currencyFormatter.format(amount)} as contribution credit because ${lovedOnes} became vested.`,
+        paymentType: sponsorPaymentTypes.contribution,
+        sponsorCode
+      }
+    })
+  ])
+
+  await recordDashboardActivity({
+    action: 'registration_reserve_transferred',
+    actorClerkId,
+    dashboardScope: dashboardActivityScopes.admin,
+    entityType: 'payment',
+    sponsorCode,
+    summary: `Moved ${currencyFormatter.format(amount)} registration reserve to contribution credit for sponsor ${sponsorCode} (${lovedOnes} vested).`
+  })
+
+  return amount
+}
+
+const transferRegistrationReservesForVestedMembers = async (
+  actorClerkId: string,
+  vestedMembers: { memberMatriculationNumber: string; sponsorCode: string }[]
+) => {
+  const matriculationNumbersBySponsor = vestedMembers.reduce((groups, member) => {
+    groups.set(member.sponsorCode, [...(groups.get(member.sponsorCode) ?? []), member.memberMatriculationNumber])
+
+    return groups
+  }, new Map<string, string[]>())
+
+  for (const [sponsorCode, memberMatriculationNumbers] of matriculationNumbersBySponsor) {
+    try {
+      await transferRegistrationReserveToContribution({ actorClerkId, memberMatriculationNumbers, sponsorCode })
+    } catch (error) {
+      console.error(`Unable to move registration reserve for sponsor ${sponsorCode}`, error)
+    }
+  }
+}
+
 const syncVestedContributionCredit = async ({
   nextStatus,
   previousMatriculationNumber,
@@ -3633,6 +3716,18 @@ export const updateMemberDetailsAction = async (prevState: any, formData: FormDa
       { allowContributionCreditChanges: true }
     )
 
+    if (
+      currentMember &&
+      shouldGrantVestedContributionCredit({
+        nextStatus: validatedFields.memberStatus,
+        previousStatus: currentMember.memberStatus
+      })
+    ) {
+      await transferRegistrationReservesForVestedMembers(user.id, [
+        { memberMatriculationNumber: currentMember.memberMatriculationNumber, sponsorCode: validatedFields.sponsorCode }
+      ])
+    }
+
     await recordDashboardActivity({
       action: 'member_updated',
       actorClerkId: user.id,
@@ -3717,6 +3812,18 @@ export const updateMemberDetailsActionForAdmin = async (prevState: any, formData
       },
       { allowContributionCreditChanges: true }
     )
+
+    if (
+      currentMember &&
+      shouldGrantVestedContributionCredit({
+        nextStatus: validatedFields.memberStatus,
+        previousStatus: currentMember.memberStatus
+      })
+    ) {
+      await transferRegistrationReservesForVestedMembers(user.id, [
+        { memberMatriculationNumber: currentMember.memberMatriculationNumber, sponsorCode: validatedFields.sponsorCode }
+      ])
+    }
 
     await recordDashboardActivity({
       action: 'member_updated',
@@ -3816,6 +3923,7 @@ export const updateSelectedMembersStatusForAdminAction = async (
     const affectedSponsorCodes = Array.from(new Set(membersToUpdate.map(member => member.sponsorCode)))
     const manuallyVestedAt = new Date()
     const actorDetails = await fetchDashboardActivityActorDetails(user.id)
+    const newlyVestedMembers: { memberMatriculationNumber: string; sponsorCode: string }[] = []
     let updatedCount = 0
 
     await preserveContributionReserveDeficitForSponsors(
@@ -3869,6 +3977,11 @@ export const updateSelectedMembersStatusForAdminAction = async (
                 previousStatus: member.memberStatus
               })
             ) {
+              newlyVestedMembers.push({
+                memberMatriculationNumber: member.memberMatriculationNumber,
+                sponsorCode: member.sponsorCode
+              })
+
               await tx.sponsorContributionCredit.upsert({
                 create: {
                   amountCredited: contributionCreditPerVestedMember,
@@ -3907,6 +4020,8 @@ export const updateSelectedMembersStatusForAdminAction = async (
       },
       { allowContributionCreditChanges: true }
     )
+
+    await transferRegistrationReservesForVestedMembers(user.id, newlyVestedMembers)
 
     revalidateMemberPaymentViews()
     revalidatePath('/admin-users-contacts')
@@ -4058,6 +4173,7 @@ export const vestEligibleAwaitingPublicationMembersAction = async (): Promise<{ 
     let vestedCount = 0
     const affectedSponsorCodes = Array.from(new Set(eligibleMembers.map(member => member.sponsorCode)))
     const manuallyVestedAt = new Date()
+    const newlyVestedMembers: { memberMatriculationNumber: string; sponsorCode: string }[] = []
 
     await preserveContributionReserveDeficitForSponsors(
       affectedSponsorCodes,
@@ -4108,12 +4224,19 @@ export const vestEligibleAwaitingPublicationMembersAction = async (): Promise<{ 
               tx
             })
 
+            newlyVestedMembers.push({
+              memberMatriculationNumber: member.memberMatriculationNumber,
+              sponsorCode: member.sponsorCode
+            })
+
             vestedCount += updatedMember.count
           }
         })
       },
       { allowContributionCreditChanges: true }
     )
+
+    await transferRegistrationReservesForVestedMembers(user.id, newlyVestedMembers)
 
     revalidateMemberPaymentViews()
     revalidatePath('/admin-users-contacts')

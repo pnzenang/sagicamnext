@@ -16,6 +16,7 @@ const eventTypeLabels: Record<string, string> = {
   [sponsorPaymentLedgerEventTypes.automaticAdjustment]: 'Automatic adjustment',
   [sponsorPaymentLedgerEventTypes.creditRemoved]: 'Credit removed',
   [sponsorPaymentLedgerEventTypes.creditRestored]: 'Credit restored',
+  [sponsorPaymentLedgerEventTypes.reserveTransfer]: 'Reserve transfer',
   [sponsorPaymentLedgerEventTypes.manualAdjustment]: 'Amount adjusted',
   [sponsorPaymentLedgerEventTypes.reset]: 'Reset',
   [sponsorPaymentLedgerEventTypes.submitted]: 'Amount set by sponsor',
@@ -27,6 +28,7 @@ const historyEventTypes = [
   sponsorPaymentLedgerEventTypes.creditRemoved,
   sponsorPaymentLedgerEventTypes.creditRestored,
   sponsorPaymentLedgerEventTypes.manualAdjustment,
+  sponsorPaymentLedgerEventTypes.reserveTransfer,
   sponsorPaymentLedgerEventTypes.reset,
   sponsorPaymentLedgerEventTypes.submitted,
   sponsorPaymentLedgerEventTypes.verified
@@ -90,6 +92,7 @@ const AdminPaymentHistory = async () => {
         entry.eventType === sponsorPaymentLedgerEventTypes.automaticAdjustment ||
         entry.eventType === sponsorPaymentLedgerEventTypes.creditRemoved ||
         entry.eventType === sponsorPaymentLedgerEventTypes.creditRestored ||
+        entry.eventType === sponsorPaymentLedgerEventTypes.reserveTransfer ||
         wasManuallyAdjustedAmountSent
           ? amount
           : null,
@@ -100,7 +103,8 @@ const AdminPaymentHistory = async () => {
         entry.eventType !== sponsorPaymentLedgerEventTypes.reset &&
         entry.eventType !== sponsorPaymentLedgerEventTypes.automaticAdjustment &&
         entry.eventType !== sponsorPaymentLedgerEventTypes.creditRemoved &&
-        entry.eventType !== sponsorPaymentLedgerEventTypes.creditRestored,
+        entry.eventType !== sponsorPaymentLedgerEventTypes.creditRestored &&
+        entry.eventType !== sponsorPaymentLedgerEventTypes.reserveTransfer,
       createdAt: entry.createdAt.toISOString(),
       createdAtLabel: dateTimeFormatter.format(entry.createdAt),
       eventType: wasManuallyAdjustedAmountSent
