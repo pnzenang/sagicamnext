@@ -1,5 +1,7 @@
 import { Resend } from 'resend'
 
+import { registrationFeePerEligibleMember } from './sagicam-registration-summary'
+
 type LovedOneConfirmationEmailInput = {
   sponsorEmail: string
   sponsorFirstName: string
@@ -51,6 +53,10 @@ const createLovedOneConfirmationHtml = ({
 }: LovedOneConfirmationEmailInput) => {
   const lovedOneName = `${escapeHtml(lovedOneFirstName)} ${escapeHtml(lovedOneLastAndMiddleNames)}`
 
+  const registrationFee = new Intl.NumberFormat('en-US', { currency: 'USD', style: 'currency' }).format(
+    registrationFeePerEligibleMember
+  )
+
   return `
     <div style="font-family: Arial, sans-serif; color: #111827; line-height: 1.6; max-width: 640px;">
       <p>Hello ${escapeHtml(sponsorFirstName)},</p>
@@ -72,8 +78,12 @@ const createLovedOneConfirmationHtml = ({
         </tr>
       </table>
       <p>
-        Please remember to send and record the registration payment and anticipated contribution totaling $40 from the Registration Payments
-        section of your sponsor dashboard.
+        If you haven't already, please send the ${registrationFee} registration fee for ${lovedOneName} and record it in the
+        <strong>Payment Center</strong> of your sponsor dashboard. Add <strong>SAGICAM-${escapeHtml(sponsorCode)}</strong> in the
+        payment memo so it can be matched to your account.
+      </p>
+      <p style="color: #4b5563; font-size: 14px;">
+        If you have already paid, or your registration balance already covers this fee, no action is needed.
       </p>
       <p>Thank you,<br />SAGICAM</p>
     </div>
